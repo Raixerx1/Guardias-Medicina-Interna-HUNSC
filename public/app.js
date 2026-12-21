@@ -1,4 +1,4 @@
-import {photoDates,readPhoto,readCells,straighten,renderPdf} from '/ocr.js';
+import {photoDates,readPhoto,readCells,renderPdf} from '/ocr.js';
 
 const root = document.querySelector('#app');
 const dialog = document.querySelector('#dialog');
@@ -165,6 +165,7 @@ function setMode(form){
   const manual=form.elements.mode.value==='manual';
   form.querySelector('#manual-period').hidden=!manual;
   form.querySelector('#auto-period').hidden=manual;
+  form.querySelector('#order-options').hidden=Boolean(!manual&&photo.table?.partial);
   form.elements.period.required=!manual;
   form.elements.from.required=form.elements.to.required=manual;
   form.querySelectorAll('#manual-period input').forEach(input=>input.disabled=!manual);
@@ -256,14 +257,14 @@ root.addEventListener('change',async event=>{
     const work=document.createElement('canvas');
     work.width=canvas.width;work.height=canvas.height;
     work.getContext('2d').drawImage(canvas,0,0);
-    const table=await readPhoto(straighten(work),{auto:true},text=>status.textContent=text);
+    const table=await readPhoto(work,{auto:true},text=>status.textContent=text);
     if(!form.isConnected||photo?.file!==file) return;
     photo.table=table;
     f.period.value=table.month;
     if(table.columns) table.columns.forEach((value,i)=>f['column'+i].value=value);
     form.querySelector('#order-options').open=!table.columns;
     form.querySelector('#detected-order').textContent=orderText(form,table);
-    status.textContent='Días '+table.from+' a '+table.to+' · '+table.height*6+' casillas. '+(!table.month?'Indica el mes y el año. ':'')+(!table.columns?'No pude confirmar los encabezados. Comprueba el orden propuesto.':'');
+    status.textContent=table.partial?'Cuatro guardias · '+table.to*4+' casillas. Indica el mes y el año. Incidencia queda fuera. Los dos refuerzos quedan pendientes de completar antes de publicar.':'Días '+table.from+' a '+table.to+' · '+table.height*6+' casillas. '+(!table.month?'Indica el mes y el año. ':'')+(!table.columns?'No pude confirmar los encabezados. Comprueba el orden propuesto.':'');
   } catch(error) {
     if(!photo){status.textContent='No se pudo abrir el archivo. Prueba con JPG, PNG o un PDF sin contraseña.';return;}
     status.textContent=error.message+' Puedes volver a elegir el archivo.';
@@ -278,6 +279,7 @@ root.addEventListener('change',async event=>{
   }
 });
 function orderText(form,table){
+  if(table.partial)return 'Días 1 a '+table.to+' · '+table.columns.slice(1).map(key=>names[key]).join(' → ');
   return 'Días '+table.from+' a '+table.to+' · '+photoColumns.map((_,i)=>names[form.elements['column'+i].value]||'Fecha').join(' → ');
 }
 root.addEventListener('click',event=>{
@@ -307,8 +309,8 @@ async function importPhoto(form,data) {
     data.to=data.period+'-'+String(table.to).padStart(2,'0');
   }
   const dates=photoDates(data.from,data.to), divisions=table?.divisions??photoDivisions(data.divisions);
-  const columns=photoColumns.map((_,i)=>data['column'+i]);
-  if(new Set(columns).size!==7||!columns.every(value=>photoColumns.includes(value))) throw new Error('Cada fecha o puesto debe aparecer en una sola columna.');
+  const columns=table?.partial?table.columns:photoColumns.map((_,i)=>data['column'+i]);
+  if(new Set(columns).size!==(table?.partial?5:7)||!columns.every(value=>photoColumns.includes(value))) throw new Error('Cada fecha o puesto debe aparecer en una sola columna.');
   const {left,top,right,bottom}=table?{left:0,top:0,right:1,bottom:1}:photoBounds(form);
   const image=photo.image;
   const width=(right-left)*image.width, height=(bottom-top)*image.height;

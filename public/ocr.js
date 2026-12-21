@@ -57,7 +57,7 @@ function loadLibrary() {
 }
 
 export async function readPhoto(canvas,settings,report) {
-  const grid=settings.auto?cleanGrid(canvas):null;
+  const sheet=settings.auto?monthlySheet(canvas):null;
   const {createWorker,PSM}=await loadLibrary();
   const worker=await createWorker('spa',1,{
     workerPath:'/ocr/worker.min.js',workerBlobURL:false,
@@ -66,6 +66,12 @@ export async function readPhoto(canvas,settings,report) {
   });
   try {
     await worker.setParameters({tessedit_pageseg_mode:settings.auto?PSM.SINGLE_BLOCK:PSM.SPARSE_TEXT});
+    if(sheet){
+      const table=await scanMonthly(sheet,worker);
+      if(table)return table;
+    }
+    if(settings.auto)canvas=straighten(canvas);
+    const grid=settings.auto?cleanGrid(canvas):null;
     const {data}=await worker.recognize(canvas,{}, {blocks:true});
     const words=(data.blocks ?? []).flatMap(b=>b.paragraphs.flatMap(p=>p.lines.flatMap(l=>l.words)));
     if (!words.length) throw new Error('No se leyó texto. Prueba una foto más nítida o ajusta el recorte.');
@@ -216,4 +222,120 @@ export async function renderPdf(file,pageNumber){
     await page.render({canvasContext:canvas.getContext('2d'),viewport}).promise;
     return {image:canvas,pages:doc.numPages};
   } finally {await task.destroy();}
+}
+
+// Monthly HUNSC sheet: day, weekday, four duties and a separate incidence list.
+// Locate the dark rules in the date strip, then follow both edges of the duties.
+export function monthlySheet(canvas){
+  const {width:w,height:h}=canvas;
+  if(w/h<1.35||w/h>2.2)return null;
+  const pixels=canvas.getContext('2d').getImageData(0,0,w,h).data;
+  const dark=(x,y)=>pixels[(Math.round(y)*w+Math.round(x))*4+1]<95;
+  function rules(a,b){
+    const hits=[];
+    for(let y=0;y<h;y++){
+      let count=0;
+      for(let x=Math.round(w*a);x<w*b;x++) if(dark(x,y)) count++;
+      if(count>w*(b-a)*.74){
+        if(!hits.length||y-hits.at(-1).end>3) hits.push({start:y});
+        hits.at(-1).end=y;
+      }
+    }
+    return hits.map(v=>(v.start+v.end)/2);
+  }
+  const lines=rules(.095,.19),right=rules(.57,.63);
+  if(lines.length<29)return null;
+  const bottom=lines.at(-1);
+  const end=right.find(y=>Math.abs(y-bottom)<h*.05);
+  const top=right.filter(y=>y<h*.15).at(-1);
+  if(!end||!top)return null;
+  const start=lines.findIndex(y=>Math.abs(y-top)<h*.02);
+  const rows=lines.slice(start);
+  const n=rows.length-1;
+  if(start<0||n<28||n>31||rows.some((y,i)=>i&&(y-rows[i-1]<h*.019||y-rows[i-1]>h*.044)))return null;
+  function edge(a,b,y,step){
+    const scores=[];
+    for(let x=Math.round(w*a);x<w*b;x++){
+      let score=0;
+      for(let k=-step;k<=step;k++)if(dark(x,y+k))score++;
+      if(score>=step*1.83)scores.push(x);
+    }
+    if(!scores.length)return null;
+    const near=scores.filter(x=>Math.abs(x-(a<.09?scores.at(-1):scores[0]))<w*.004);
+    return (near[0]+near.at(-1))/2;
+  }
+  const strip=document.createElement('canvas'),ctx=strip.getContext('2d');
+  strip.width=2400;strip.height=(n+1)*88;
+  ctx.fillStyle='white';ctx.fillRect(0,0,strip.width,strip.height);
+  const cells=[0,180,735,1290,1845,2400];
+  const fractions=[0,.261,.524,.762,1];
+  for(let i=-1;i<n;i++){
+    const y0=i<0?rows[0]-(rows[1]-rows[0]):rows[i],y1=rows[i+1];
+    const y=(y0+y1)/2,step=Math.floor((y1-y0)*.39);
+    const slope=((top-rows[0])+(end-bottom-top+rows[0])*(y-rows[0])/(bottom-rows[0]))/(w*(.60-.1425));
+    const a=edge(.18,.23,y,step),b=edge(.63,.715,y+slope*w*.526,step);
+    const weekday=edge(.10,.145,y,step),day=weekday-(a-weekday)*.69;
+    if(!a||!b||!day||!weekday)return null;
+    const boundaries=fractions.map(f=>a+f*(b-a));
+    for(let j=0;j<5;j++){
+      if(i<0&&!j)continue;
+      const l=j?boundaries[j-1]:day+(weekday-day)*(i<9?.615:.53),r=j?boundaries[j]:weekday;
+      const mid=(l+r)/2;
+      const center=y+slope*(mid-w*.1425);
+      const height=(y1-y0)*(1-.05*(mid/w-.14)/.46);
+      const scale=j?(cells[j+1]-cells[j]-24)/(r-l):2;
+      ctx.save();
+      ctx.translate((cells[j]+cells[j+1])/2,(i+1.5)*88);
+      ctx.scale(scale,Math.min(scale,65/height));
+      ctx.rotate(-Math.atan(slope));
+      const inset=j?(j===1?6:4):2;
+      ctx.beginPath();ctx.rect(-(r-l)/2+inset,-height*.386,r-l-2*inset,height*.772);ctx.clip();
+      ctx.drawImage(canvas,-mid,-center);
+      ctx.restore();
+    }
+  }
+  const img=ctx.getImageData(0,0,strip.width,strip.height);
+  for(let i=0;i<img.data.length;i+=4){
+    const c=(img.data[i+1]-135)*2.8+155;
+    img.data[i]=img.data[i+1]=img.data[i+2]=c;
+  }
+  ctx.putImageData(img,0,0);
+  return {strip,cells,n};
+}
+export function monthlyResult(sheet,words){
+  const {cells,n}=sheet;
+  const headings=ordered(words.filter(w=>cy(w)<88));
+  if(!/hunsc|adjunto/i.test(headings)||!(/sur/i.test(headings)||normalize(headings).includes('eap')))return null;
+  const dates=words.filter(w=>cx(w)<cells[1]&&cy(w)>=88);
+  let matches=0;
+  for(let i=1;i<=n;i++){
+    const date=ordered(dates.filter(w=>Math.floor(cy(w)/88)===i));
+    if(Number(date.match(/\d+/)?.[0])===i) matches++;
+  }
+  if(matches<n*.55)return null;
+  const data=words.filter(w=>cy(w)>=88).map(w=>({...w,bbox:{...w.bbox,y0:w.bbox.y0-88,y1:w.bbox.y1-88}}));
+  return {words:data,width:2400,height:n*88,divisions:cells.map(x=>x/2400),
+    from:1,to:n,month:'',columns:['date','HUNSC_1','HUNSC_2','EAP','HSUR'],partial:true};
+}
+
+export async function scanMonthly(sheet,worker){
+  const recognize=async canvas=>{
+    const {data}=await worker.recognize(canvas,{}, {blocks:true});
+    return (data.blocks??[]).flatMap(b=>b.paragraphs.flatMap(p=>p.lines.flatMap(l=>l.words)));
+  };
+  const words=await recognize(sheet.strip);
+  const numbers=document.createElement('canvas');
+  numbers.width=142;numbers.height=sheet.strip.height;
+  numbers.getContext('2d').drawImage(sheet.strip,-15,0);
+  await worker.setParameters({tessedit_char_whitelist:'0123456789'});
+  try{
+    const digits=await recognize(numbers);
+    const byRow=words.filter(w=>cx(w)>=180);
+    for(let i=1;i<=sheet.n;i++){
+      const row=digits.filter(w=>Math.floor(cy(w)/88)===i);
+      const original=words.filter(w=>cx(w)<180&&Math.floor(cy(w)/88)===i);
+      byRow.push(...(Number(ordered(row))===i?row:original));
+    }
+    return monthlyResult(sheet,byRow);
+  }finally{await worker.setParameters({tessedit_char_whitelist:''});}
 }

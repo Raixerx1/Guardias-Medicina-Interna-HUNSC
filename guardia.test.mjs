@@ -232,3 +232,19 @@ test('el acceso conserva las sesiones concurrentes y usa la versión de escritur
   const session=await (await fetch(url+'session',{headers:{cookie}})).json();
   assert.equal(session.me.id,'coord');
 });
+
+import {monthlyResult} from './public/ocr.js';
+test('la plantilla mensual no asigna Incidencia a los refuerzos',()=>{
+  const sheet={n:31,cells:[0,180,735,1290,1845,2400]};
+  const word=(text,x,y)=>({text,confidence:90,bbox:{x0:x,x1:x+30,y0:y,y1:y+25}});
+  const words=[word('HUNSC ADJUNTO 1',200,10),word('E.A.P.',1400,10)];
+  for(let day=1;day<=31;day++){
+    words.push(word(String(day),20,88*day+10));
+    for(const x of sheet.cells.slice(1,-1))words.push(word('Ejemplo',x+20,88*day+10));
+  }
+  const t=monthlyResult(sheet,words);
+  const rows=readCells(t.words,{...t,dates:photoDates('2026-12-01','2026-12-31'),people:[]});
+  assert.equal(rows.length,124);
+  assert.ok(rows.every(r=>!r.position.startsWith('REF_')&&r.sourceText==='Ejemplo'));
+  assert.equal(monthlyResult(sheet,words.slice(2)),null);
+});
