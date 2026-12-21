@@ -200,3 +200,35 @@ test('cuadrante completo con columnas reordenadas, con o sin bordes y una fecha 
   }
   assert.throws(()=>detectTable([],900),/días/);
 });
+
+import {blobStore} from './api/gateway.js';
+import {BlobPreconditionFailedError} from '@vercel/blob';
+test('el acceso conserva las sesiones concurrentes y usa la versión de escritura',async t=>{
+  let state=initialState({bootstrapPassword:'clave de prueba larga'}),version=1;
+  const store=blobStore('test',{
+    head:async()=>({etag:String(version)}),
+    get:async(_,opts)=>{
+      assert.equal(opts.useCache,false);
+      return {statusCode:200,stream:new Response(JSON.stringify(state)).body,blob:{etag:'"otra"'}};
+    },
+    put:async(_,body,opts)=>{
+      assert.equal(opts.ifMatch,String(version));
+      if(version++===1){
+        state.sessions.other={userId:'coord',expires:Date.now()+60000};
+        throw new BlobPreconditionFailedError();
+      }
+      state=JSON.parse(body);
+    }
+  });
+  const server=createApp({store,secure:true}).listen(0,'127.0.0.1');
+  await once(server,'listening');
+  t.after(()=>server.close());
+  const url='http://127.0.0.1:'+server.address().port+'/api/';
+  const response=await fetch(url+'login',{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({email:'coord@guardia.invalid',password:'clave de prueba larga'})});
+  assert.equal(response.status,200);
+  assert.ok(state.sessions.other);
+  const cookie=response.headers.get('set-cookie').split(';')[0];
+  const session=await (await fetch(url+'session',{headers:{cookie}})).json();
+  assert.equal(session.me.id,'coord');
+});

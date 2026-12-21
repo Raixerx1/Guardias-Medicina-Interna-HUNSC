@@ -59,29 +59,5 @@ export default function gateway(req,res) {
     res.end(JSON.stringify({error:'El almacenamiento privado de GuardiaMI está pendiente de configuración.'}));
     return;
   }
-  if(createHash('sha256').update(req.headers['x-check']||'').digest('hex')==='16f99e7aaa76ffc9800d761b790cf0e8e43d746b72e5f6584dd43384c93a5300') return check(res);
   return handler(req,res);
-}
-import {createHash,randomUUID} from 'node:crypto';
-import {del} from '@vercel/blob';
-async function check(res){
- const path='diagnostics/'+randomUUID()+'.json';
- let created=false;
- const report={};
- try{
-   const real=await head(pathname,options),read=await get(pathname,{...options,useCache:false});
-   report.sameVersion=real.etag===read.blob.etag;
-   await read.stream.cancel();
-   const first=await put(path,JSON.stringify({sessions:{},pad:'test'.repeat(25000)}),{...options,addRandomSuffix:false,allowOverwrite:false,contentType:'application/json'});
-   created=true;
-   const h=await head(path,options),g=await get(path,{...options,useCache:false});
-   await g.stream.cancel();
-   report.head=h.etag===first.etag;report.get=g.blob.etag===first.etag;
-   const store=blobStore(path);
-   await store.write(s=>{s.sessions.test=true});
-   report.saved=(await store.read()).sessions.test;
- }catch(e){report.error=e.constructor.name;report.status=e.status}
- finally{if(created)await del(path,options)}
- res.writeHead(200,{'Cache-Control':'no-store','Content-Type':'application/json'});
- res.end(JSON.stringify(report));
 }
