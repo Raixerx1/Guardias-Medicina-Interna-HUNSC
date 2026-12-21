@@ -1,4 +1,4 @@
-import {photoDates,readPhoto} from '/ocr.js';
+import {photoDates,readPhoto,readCells,straighten,renderPdf} from '/ocr.js';
 
 const root = document.querySelector('#app');
 const dialog = document.querySelector('#dialog');
@@ -144,17 +144,33 @@ function requests() {
 }
 const photoColumns=['date',...Object.keys(names)];
 function photoForm() {
-  return '<section class="card compact"><h2 class="headspace">Importar desde una foto</h2><p class="muted">Usa una foto de frente con una fila por día y siete columnas. Elige el primer y último día y marca las esquinas de las filas de datos, dejando fuera los encabezados.</p>'+
-    '<form id="photo-import"><label>Foto del cuadrante<input type="file" name="image" accept="image/*" required></label>'+
-    '<div class="date-fields"><label>Primer día<input type="date" name="from" required></label><label>Último día<input type="date" name="to" required></label></div>'+
-    '<div id="photo-preview" hidden><canvas class="photo-preview" id="photo-canvas" aria-label="Vista previa de la foto"></canvas><p class="source" id="photo-hint">Marca la esquina superior izquierda y después la inferior derecha.</p></div>'+
+  return '<section class="card compact"><h2 class="headspace">Foto o PDF del cuadrante</h2><p class="muted">Incluye la tabla entera, con el mes, los encabezados y una fila por día. La lectura empieza al elegir el archivo.</p>'+
+    '<form id="photo-import"><label>Fotografía o PDF · hasta 20 MB<input type="file" name="image" accept="image/*,application/pdf,.pdf" required></label>'+
+    '<div id="pdf-pages" hidden><label>Página del PDF<select name="page"></select></label></div>'+
+    '<p class="source">El archivo se lee en tu dispositivo. Solo se guardan las casillas al crear el borrador.</p><p id="photo-status" role="status" aria-live="polite"></p>'+
+    '<div id="photo-preview" hidden><canvas class="photo-preview" id="photo-canvas" aria-label="Vista previa del cuadrante"></canvas><p class="source" id="photo-hint"></p></div>'+
+    '<div id="photo-options" hidden><div class="stack">'+
+    '<label>Modo de lectura<select name="mode"><option value="auto">Automático</option><option value="manual">Ajuste manual</option></select></label>'+
+    '<div id="auto-period"><label>Mes del cuadrante<input name="period" type="month" placeholder="AAAA-MM"></label><p class="source" id="detected-order"></p></div>'+
+    '<div id="manual-period" hidden><div class="date-fields"><label>Primer día<input type="date" name="from"></label><label>Último día<input type="date" name="to"></label></div>'+
     '<details><summary>Ajustar el recorte y las columnas</summary><div class="date-fields">'+
     [['left','Izquierda',0],['top','Arriba',0],['right','Derecha',100],['bottom','Abajo',100]].map(([key,label,value])=>
       '<label>'+label+' (%)<input name="'+key+'" type="number" min="0" max="100" step="0.1" value="'+value+'" required></label>').join('')+'</div>'+
     '<label>Separadores de columnas (%)<input name="divisions" value="12, 27, 42, 57, 72, 86" required></label><p class="source">Seis porcentajes dentro del recorte, de izquierda a derecha. Guíate por las líneas verdes.</p>'+
-    '<div class="date-fields">'+photoColumns.map((_,index)=>select('Columna '+(index+1),'column'+index,
+    '</details></div><details id="order-options"><summary>Orden de los puestos</summary><div class="date-fields">'+photoColumns.map((_,index)=>select('Columna '+(index+1),'column'+index,
       photoColumns.map((value,i)=>'<option value="'+value+'" '+(i===index?'selected':'')+'>'+(value==='date'?'Fecha':names[value])+'</option>').join(''))).join('')+
-    '</div></details><p class="source">La imagen se lee en tu dispositivo. Al guardar el borrador se envían las casillas transcritas.</p><p id="photo-status" role="status" aria-live="polite"></p><div><button class="btn primary">Leer foto y crear borrador</button></div></form></section>';
+    '</div></details><div><button class="btn primary">Crear borrador para revisar</button></div></div></div></form></section>';
+}
+function setMode(form){
+  const manual=form.elements.mode.value==='manual';
+  form.querySelector('#manual-period').hidden=!manual;
+  form.querySelector('#auto-period').hidden=manual;
+  form.elements.period.required=!manual;
+  form.elements.from.required=form.elements.to.required=manual;
+  form.querySelectorAll('#manual-period input').forEach(input=>input.disabled=!manual);
+  form.elements.period.disabled=manual;
+  form.querySelector('#photo-hint').textContent=manual?'Marca las esquinas de los datos, sin los encabezados.':'Comprueba el periodo y el orden antes de crear el borrador.';
+  paintPhoto(form);
 }
 function photoBounds(form) {
   return Object.fromEntries(['left','top','right','bottom'].map(key=>[key,Number(form.elements[key].value)/100]));
@@ -166,12 +182,11 @@ function photoDivisions(value) {
 }
 function paintPhoto(form) {
   const canvas=form.querySelector('canvas'), context=canvas.getContext('2d');
-  canvas.width=photo.image.naturalWidth;
-  canvas.height=photo.image.naturalHeight;
-  const scale=Math.min(1,1200/Math.max(canvas.width,canvas.height));
-  canvas.width=Math.round(canvas.width*scale);
-  canvas.height=Math.round(canvas.height*scale);
+  const scale=Math.min(1,1200/Math.max(photo.image.width,photo.image.height));
+  canvas.width=Math.round(photo.image.width*scale);
+  canvas.height=Math.round(photo.image.height*scale);
   context.drawImage(photo.image,0,0,canvas.width,canvas.height);
+  if(form.elements.mode.value==='auto') return;
   const {left,top,right,bottom}=photoBounds(form);
   context.strokeStyle='#087b70';
   context.lineWidth=Math.max(2,canvas.width/330);
@@ -198,28 +213,75 @@ root.addEventListener('change',async event=>{
   }
   const form=event.target.form;
   if(form?.id!=='photo-import') return;
-  if(event.target.name!=='image'){if(photo) paintPhoto(form);return;}
-  const file=event.target.files[0];
-  const status=form.querySelector('#photo-status');
+  const f=form.elements;
+  if(event.target.name==='mode'&&photo){setMode(form);return;}
+  if(event.target.name.startsWith('column')&&photo?.table){
+    form.querySelector('#detected-order').textContent=orderText(form,photo.table);
+    return;
+  }
+  if(!['image','page'].includes(event.target.name)){if(photo) paintPhoto(form);return;}
+  const file=f.image.files[0],page=event.target.name==='page'?Number(f.page.value):1;
+  const status=form.querySelector('#photo-status'),button=form.querySelector('button');
   photo=null;
-  form.querySelector('#photo-preview').hidden=true;
+  for(const id of ['photo-preview','photo-options','pdf-pages']) form.querySelector('#'+id).hidden=true;
+  status.textContent='';
   if(!file) return;
-  if(file.size>20*1024*1024){status.textContent='Elige una imagen de hasta 20 MB.';return;}
-  const url=URL.createObjectURL(file);
+  if(file.size>20*1024*1024){status.textContent='Elige un archivo de hasta 20 MB.';return;}
+  button.disabled=f.image.disabled=f.page.disabled=true;
+  status.textContent='Abriendo el cuadrante…';
   try {
-    const image=new Image();
-    image.src=url;
-    await image.decode();
-    if(event.target.files[0]!==file || !form.isConnected) return;
-    photo={image,file,corner:null};
+    let image;
+    if(file.type==='application/pdf'||/\.pdf$/i.test(file.name)){
+      const rendered=await renderPdf(file,page);
+      image=rendered.image;
+      f.page.replaceChildren(...Array.from({length:rendered.pages},(_,i)=>new Option((i+1)+' de '+rendered.pages,i+1,false,i+1===page)));
+      form.querySelector('#pdf-pages').hidden=rendered.pages===1;
+    }else{
+      image=new Image();
+      const url=URL.createObjectURL(file);
+      try{image.src=url;await image.decode();}finally{URL.revokeObjectURL(url);}
+    }
+    if(!form.isConnected) return;
+    const canvas=document.createElement('canvas'),scale=Math.min(2,2600/Math.max(image.width,image.height));
+    canvas.width=Math.round(image.width*scale);canvas.height=Math.round(image.height*scale);
+    const ctx=canvas.getContext('2d');
+    ctx.fillStyle='white';ctx.fillRect(0,0,canvas.width,canvas.height);
+    ctx.drawImage(image,0,0,canvas.width,canvas.height);
+    photo={image:canvas,file,corner:null};
+    f.mode.value='auto';
+    f.from.value=f.to.value=f.period.value='';
+    photoColumns.forEach((value,i)=>f['column'+i].value=value);
     form.querySelector('#photo-preview').hidden=false;
-    status.textContent='';
     paintPhoto(form);
-  } catch { status.textContent='No se pudo abrir esta imagen. Prueba con JPG o PNG.'; }
-  finally { URL.revokeObjectURL(url); }
+    const work=document.createElement('canvas');
+    work.width=canvas.width;work.height=canvas.height;
+    work.getContext('2d').drawImage(canvas,0,0);
+    const table=await readPhoto(straighten(work),{auto:true},text=>status.textContent=text);
+    if(!form.isConnected||photo?.file!==file) return;
+    photo.table=table;
+    f.period.value=table.month;
+    if(table.columns) table.columns.forEach((value,i)=>f['column'+i].value=value);
+    form.querySelector('#order-options').open=!table.columns;
+    form.querySelector('#detected-order').textContent=orderText(form,table);
+    status.textContent='Días '+table.from+' a '+table.to+' · '+table.height*6+' casillas. '+(!table.month?'Indica el mes y el año. ':'')+(!table.columns?'No pude confirmar los encabezados. Comprueba el orden propuesto.':'');
+  } catch(error) {
+    if(!photo){status.textContent='No se pudo abrir el archivo. Prueba con JPG, PNG o un PDF sin contraseña.';return;}
+    status.textContent=error.message+' Puedes volver a elegir el archivo.';
+    f.mode.value='manual';
+  } finally {
+    button.disabled=f.image.disabled=f.page.disabled=false;
+    if(photo&&form.isConnected){
+      f.mode.options[0].disabled=!photo.table;
+      form.querySelector('#photo-options').hidden=false;
+      setMode(form);
+    }
+  }
 });
+function orderText(form,table){
+  return 'Días '+table.from+' a '+table.to+' · '+photoColumns.map((_,i)=>names[form.elements['column'+i].value]||'Fecha').join(' → ');
+}
 root.addEventListener('click',event=>{
-  if(event.target.id!=='photo-canvas'||!photo) return;
+  if(event.target.id!=='photo-canvas'||!photo||event.target.closest('form').elements.mode.value!=='manual') return;
   const canvas=event.target, form=canvas.closest('form'), rect=canvas.getBoundingClientRect();
   const x=Math.max(0,Math.min(100,Math.round(1000*(event.clientX-rect.left)/rect.width)/10));
   const y=Math.max(0,Math.min(100,Math.round(1000*(event.clientY-rect.top)/rect.height)/10));
@@ -239,23 +301,28 @@ root.addEventListener('click',event=>{
 });
 async function importPhoto(form,data) {
   if(!photo || photo.file!==form.elements.image.files[0]) throw new Error('Selecciona una foto compatible.');
-  const dates=photoDates(data.from,data.to), divisions=photoDivisions(data.divisions);
+  const table=data.mode==='auto'?photo.table:null;
+  if(table){
+    data.from=data.period+'-'+String(table.from).padStart(2,'0');
+    data.to=data.period+'-'+String(table.to).padStart(2,'0');
+  }
+  const dates=photoDates(data.from,data.to), divisions=table?.divisions??photoDivisions(data.divisions);
   const columns=photoColumns.map((_,i)=>data['column'+i]);
   if(new Set(columns).size!==7||!columns.every(value=>photoColumns.includes(value))) throw new Error('Cada fecha o puesto debe aparecer en una sola columna.');
-  const {left,top,right,bottom}=photoBounds(form);
+  const {left,top,right,bottom}=table?{left:0,top:0,right:1,bottom:1}:photoBounds(form);
   const image=photo.image;
-  const width=(right-left)*image.naturalWidth, height=(bottom-top)*image.naturalHeight;
+  const width=(right-left)*image.width, height=(bottom-top)*image.height;
   if(width<120||height<24) throw new Error('Marca un recorte más amplio que incluya las siete columnas.');
   const canvas=document.createElement('canvas');
   const scale=Math.min(1,2600/Math.max(width,height));
   canvas.width=Math.round(width*scale);canvas.height=Math.round(height*scale);
   const context=canvas.getContext('2d');
-  context.drawImage(image,left*image.naturalWidth,top*image.naturalHeight,width,height,0,0,canvas.width,canvas.height);
+  context.drawImage(image,left*image.width,top*image.height,width,height,0,0,canvas.width,canvas.height);
   const status=form.querySelector('#photo-status');
   status.textContent='Preparando lector de fotos…';
   try {
-    const assignments=await readPhoto(canvas,{dates,columns,divisions,people:Object.values(state.people)},text=>status.textContent=text);
-    if(!session?.me || state?.me.role!=='coord') return;
+    const assignments=table?readCells(table.words,{...table,dates,columns,people:Object.values(state.people)}):await readPhoto(canvas,{dates,columns,divisions,people:Object.values(state.people)},text=>status.textContent=text);
+    if(!form.isConnected||photo?.file!==data.image||!session?.me || state?.me.role!=='coord') return;
     const {id}=await api('imports',{schemaVersion:'1.0',serviceId:'servicio-demo',timezone:'Atlantic/Canary',
       period:{from:data.from,to:data.to},source:{kind:'integrated_ocr',label:'Foto'},assignments});
     const blob=await new Promise(resolve=>canvas.toBlob(resolve,'image/jpeg',0.83));
@@ -264,16 +331,16 @@ async function importPhoto(form,data) {
     photo=null;
     await refresh({force:true});
     document.querySelector('#draft-'+id)?.scrollIntoView({block:'start'});
-    message('Borrador de foto listo para revisar.');
+    message('Borrador del cuadrante listo para revisar.');
   } finally { status.textContent=''; }
 }
 function imports() {
   return '<div class="stack">'+photoForm()+'<section class="card compact"><h2 class="headspace">Importar JSON</h2><form id="upload"><label>Archivo JSON<input name="file" type="file" accept=".json,application/json" required></label><div class="actions"><button class="btn primary">Importar borrador</button>'+(session.demo?'<button class="btn" type="button" data-fixture>Cargar ejemplo ficticio</button>':'')+'</div></form></section>'+
     state.drafts.filter(d=>d.status!=='published').map(d=>{
       const differences=d.rows.filter(r=>state.assignments.some(a=>slot(a)===slot(r)&&a.physicianId!==r.physicianId));
-      return '<section class="card compact" id="draft-'+d.id+'"><div class="bar"><h2>'+(d.sourceKind==='photo'?'Borrador de foto':'Borrador')+'</h2><span class="pill">'+(d.status==='reviewed'?'Revisado':'Pendiente de revisión')+'</span></div><p>'+d.period.from+' a '+d.period.to+' · '+d.rows.length+' casillas · '+differences.length+' titulares distintos del publicado</p>'+
-      (d.id===photoDraft?.id?'<details class="row"><summary>Comparar con la foto</summary><img class="photo-preview" alt="Foto recortada del cuadrante" src="'+escape(photoDraft.url)+'"></details>':'')+
-      (d.sourceKind==='photo'?'<p class="muted">Compara todos los titulares y fechas con la foto original antes de confirmar.</p>':'')+
+      return '<section class="card compact" id="draft-'+d.id+'"><div class="bar"><h2>'+(d.sourceKind==='photo'?'Borrador del cuadrante':'Borrador')+'</h2><span class="pill">'+(d.status==='reviewed'?'Revisado':'Pendiente de revisión')+'</span></div><p>'+d.period.from+' a '+d.period.to+' · '+d.rows.length+' casillas · '+differences.length+' titulares distintos del publicado</p>'+
+      (d.id===photoDraft?.id?'<details class="row"><summary>Comparar con el original</summary><img class="photo-preview" alt="Original del cuadrante" src="'+escape(photoDraft.url)+'"></details>':'')+
+      (d.sourceKind==='photo'?'<p class="muted">Compara todos los titulares y fechas con el original antes de confirmar.</p>':'')+
       (d.base!==state.revision?'<p class="banner">El calendario cambió desde esta importación.</p>':'')+
       (d.errors.length?'<p class="banner">'+d.errors.length+' incidencias. '+escape(d.errors[0])+'</p>':'')+
       '<div class="scroll">'+d.rows.map(r=>{
@@ -401,7 +468,7 @@ root.addEventListener('click',async event=>{
   try {
     if(d.demo) await setSession('demo',{id:d.demo});
     if(d.logout!==undefined){await api('logout',{});state=null;session.me=null;invite=null;sharedLink=null;photo=null;clearPhotoDraft();loaded=false;render();}
-    if(d.tab){tab=d.tab;render();await refresh({force:true});}
+    if(d.tab){tab=d.tab;render();await refresh({force:tab!=='import'});}
     if(d.date){selected=d.date;render();}
     if(d.today!==undefined){selected=today;month=today.slice(0,7);render();}
     if(d.month){const [y,m]=month.split('-').map(Number);month=new Date(Date.UTC(y,m-1+Number(d.month),1)).toISOString().slice(0,7);selected=month+'-01';render();}

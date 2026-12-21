@@ -8,6 +8,7 @@
   "dependencies": {
     "@tesseract.js-data/spa": "1.0.0",
     "@vercel/blob": "2.6.1",
+    "pdfjs-dist": "5.4.624",
     "tesseract.js": "7.0.0"
   },
   "scripts": {

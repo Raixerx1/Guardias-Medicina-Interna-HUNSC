@@ -1,9 +1,9 @@
-const shellCache = 'guardia-shell-v2';
+const shellCache = 'guardia-shell-v3';
 self.addEventListener('install',event => {
   event.waitUntil(caches.open(shellCache).then(cache => cache.addAll(['/','/app.js','/ocr.js','/style.css','/icon.svg','/manifest.webmanifest'])));
 });
 self.addEventListener('activate',event => {
-  event.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(key=>key==='guardia-shell-v1').map(key=>caches.delete(key)))));
+  event.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(key=>key.startsWith('guardia-shell-')&&key!==shellCache).map(key=>caches.delete(key)))));
 });
 self.addEventListener('fetch',event => {
   const url = new URL(event.request.url);

@@ -179,3 +179,24 @@ test('invitación, publicación revisada, intercambio, cobertura y protección',
   for(const path of ['/','/app.js','/manifest.webmanifest','/sw.js']) assert.equal((await fetch(base+path)).status,200);
 });
 
+
+import {detectTable} from './public/ocr.js';
+test('cuadrante completo con columnas reordenadas, con o sin bordes y una fecha dudosa',()=>{
+  const vertical=[10,80,205,315,470,610,720,845],lines=[50,100,150,200,250];
+  const word=(text,x,y)=>({text,confidence:95,bbox:{x0:x,x1:x+36,y0:y,y1:y+16}});
+  const labels=['Día','EAP','HUNSC 1','Sur','HUNSC 2','Ref Sur','Ref HUNSC'];
+  const words=[word('Noviembre 2026',220,5),...labels.map((v,i)=>word(v,vertical[i]+8,60))];
+  for(const [r,day] of [10,1,12].entries()){
+    [String(day),'Alfa','Beta','Gamma','Delta','Norte','Lima'].forEach((v,i)=>words.push(word(v,vertical[i]+8,110+r*50)));
+  }
+  for(const grid of [{vertical,lines},{}]){
+    const t=detectTable(words,900,grid);
+    assert.deepEqual(t.columns,['date','EAP','HUNSC_1','HSUR','HUNSC_2','REF_HSUR','REF_HUNSC']);
+    assert.deepEqual([t.month,t.from,t.to],['2026-11',10,12]);
+    const rows=readCells(t.words,{...t,dates:photoDates('2026-11-10','2026-11-12'),people:[{name:'Alfa',id:'a'}]});
+    assert.equal(rows.length,18);
+    assert.deepEqual(rows.filter(r=>r.physicianId).map(r=>r.date),['2026-11-10','2026-11-12']);
+    assert.ok(rows.slice(6,12).every(r=>r.sourceText.includes('Revisa la fecha')));
+  }
+  assert.throws(()=>detectTable([],900),/días/);
+});

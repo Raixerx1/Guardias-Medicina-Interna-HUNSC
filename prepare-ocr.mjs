@@ -16,3 +16,6 @@ for (const [from,file] of [
 ]) copyFileSync(join(from,file),new URL(file,output));
 copyFileSync(join(core,'LICENSE'),new URL('core.LICENSE.txt',output));
 
+const pdf=dirname(require.resolve('pdfjs-dist/package.json'));
+for(const file of ['pdf.min.mjs','pdf.worker.min.mjs']) copyFileSync(join(pdf,'build',file),new URL(file,output));
+copyFileSync(join(pdf,'LICENSE'),new URL('pdf.LICENSE.txt',output));

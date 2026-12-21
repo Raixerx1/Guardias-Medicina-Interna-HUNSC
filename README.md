@@ -23,7 +23,9 @@ Abre http://127.0.0.1:4317/. La demo guarda sus datos en data/demo.sqlite. Para 
 Las pantallas se sincronizan consultando el servidor cada cinco segundos. Para usar dos sesiones al mismo tiempo, abre una en una ventana privada o en otro perfil del navegador. Los cambios de la demo quedan en la base local.
 
 ## Importación
-En **Importar → Importar desde una foto**, elige una imagen de frente, las fechas del primer y último renglón y las dos esquinas del recorte, sin encabezados. La tabla debe tener una fila por día y columnas de fecha y seis puestos. Puedes ajustar el ancho y orden de las columnas. La foto se lee en el dispositivo. Revisa todas las casillas y corrige las que queden sin identificar, incluida cualquier sigla que no coincida con un nombre de cuenta.
+En **Importar → Foto o PDF del cuadrante**, selecciona una imagen o un PDF de hasta 20 MB. En móvil entra por **Más**. Para varias páginas elige una cada vez. Incluye la tabla completa, preferiblemente de frente, con el mes y año, los encabezados, los días consecutivos a la izquierda y seis columnas de puestos. La lectura local comienza al seleccionar el archivo. Comprueba los días detectados, el mes y el orden propuesto. Si falta el mes, indícalo. Si el lector no distingue el formato, puedes ajustar el recorte manualmente sin volver a cargar la foto.
+
+Pulsa **Crear borrador para revisar**. Solo se envían las casillas transcritas. Compara los nombres y fechas con el original, disponible en la pantalla durante la sesión de importación. Corrige las incidencias, confirma la revisión y publica. La lectura automática funciona mejor con tablas impresas, rectas y bien iluminadas. Una perspectiva pronunciada, manuscritos, filas partidas o iniciales pueden requerir corrección. No se asignan turnos nuevos.
 
 El formato sigue el ejemplo en la carpeta de traspaso. Usa la zona Atlantic/Canary, versión 1.0 y serviceId servicio-demo para esta instancia local. Coordinación puede consultar los identificadores de los perfiles en **Invitaciones**. Las casillas omitidas o sin identificar deben corregirse antes de publicar. Los cambios ya acordados quedan protegidos si se reimporta un cuadrante anterior.
 
@@ -38,7 +40,7 @@ El conjunto comprueba salientes y límites de fechas, invitaciones de un solo us
 
 ## Alcance de esta versión
 - Una instancia para un servicio, con SQLite local y cuentas separadas. La vista compartida y los salientes se recalculan a partir de los mismos turnos.
-- Se admite JSON y la lectura de fotografías de tablas. Ambas entradas requieren revisión humana antes de publicar.
+- Se admite JSON y la lectura de fotografías y PDF de tablas. Ambas entradas requieren revisión humana antes de publicar.
 - Los avisos están dentro de la aplicación. Correo, push y verificación automática del correo de invitación quedan pendientes. La coordinación comparte manualmente el enlace de un solo uso.
 - La interfaz incluye manifiesto y caché de recursos estáticos. Queda por verificar la instalación y el comportamiento en dispositivos iPhone y Android.
 - La aprobación por coordinación es la política provisional. Quedan pendientes festivos, descansos adicionales y habilitaciones específicas por puesto.

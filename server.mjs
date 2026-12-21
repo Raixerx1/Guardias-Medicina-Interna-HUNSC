@@ -40,6 +40,7 @@ const staticFiles = {
   '/ocr.js':['ocr.js','text/javascript; charset=utf-8']
 };
 const ocrAssets = {
+  'pdf.min.mjs':'text/javascript', 'pdf.worker.min.mjs':'text/javascript',
   'tesseract.min.js':'text/javascript; charset=utf-8', 'worker.min.js':'text/javascript; charset=utf-8',
   'tesseract-core-lstm.wasm.js':'text/javascript; charset=utf-8', 'tesseract-core-lstm.wasm':'application/wasm',
   'spa.traineddata.gz':'application/gzip'
