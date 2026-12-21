@@ -69,7 +69,10 @@ async function check(res){
  let created=false;
  const report={};
  try{
-   const first=await put(path,'{"sessions":{}}',{...options,addRandomSuffix:false,allowOverwrite:false,contentType:'application/json'});
+   const real=await head(pathname,options),read=await get(pathname,{...options,useCache:false});
+   report.sameVersion=real.etag===read.blob.etag;
+   await read.stream.cancel();
+   const first=await put(path,JSON.stringify({sessions:{},pad:'test'.repeat(25000)}),{...options,addRandomSuffix:false,allowOverwrite:false,contentType:'application/json'});
    created=true;
    const h=await head(path,options),g=await get(path,{...options,useCache:false});
    await g.stream.cancel();
