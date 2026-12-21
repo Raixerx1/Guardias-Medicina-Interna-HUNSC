@@ -1,4 +1,4 @@
-import {photoDates,readPhoto,readCells,renderPdf} from '/ocr.js';
+import {photoDates,readPhoto,readCells,renderPdf,linkReviewed} from '/ocr.js';
 
 const root = document.querySelector('#app');
 const dialog = document.querySelector('#dialog');
@@ -264,7 +264,7 @@ root.addEventListener('change',async event=>{
     if(table.columns) table.columns.forEach((value,i)=>f['column'+i].value=value);
     form.querySelector('#order-options').open=!table.columns;
     form.querySelector('#detected-order').textContent=orderText(form,table);
-    status.textContent=table.partial?'Cuatro guardias · '+table.to*4+' casillas. Indica el mes y el año. Incidencia queda fuera. Los dos refuerzos quedan pendientes de completar antes de publicar.':'Días '+table.from+' a '+table.to+' · '+table.height*6+' casillas. '+(!table.month?'Indica el mes y el año. ':'')+(!table.columns?'No pude confirmar los encabezados. Comprueba el orden propuesto.':'');
+    status.textContent=table.partial?'Cuatro guardias · '+table.to*4+' casillas. Indica el mes y el año. Los dos refuerzos quedan pendientes de completar antes de publicar.':'Días '+table.from+' a '+table.to+' · '+table.height*6+' casillas. '+(!table.month?'Indica el mes y el año. ':'')+(!table.columns?'No pude confirmar los encabezados. Comprueba el orden propuesto.':'');
   } catch(error) {
     if(!photo){status.textContent='No se pudo abrir el archivo. Prueba con JPG, PNG o un PDF sin contraseña.';return;}
     status.textContent=error.message+' Puedes volver a elegir el archivo.';
@@ -503,7 +503,7 @@ root.addEventListener('click',async event=>{
     }
     if(d.edit){
       const [id,k]=d.edit.split('|'), draft=state.drafts.find(a=>a.id===id), row=draft.rows.find(a=>slot(a)===k);
-      showDialog('Corregir casilla','<p>'+row.date+' · '+names[row.position]+'</p>'+select('Titular','physicianId','<option value="">Sin identificar</option>'+Object.values(state.people).map(p=>'<option '+(p.id===row.physicianId?'selected ':'')+'value="'+escape(p.id)+'">'+escape(p.name)+'</option>').join('')),
+      showDialog('Corregir casilla','<p>'+row.date+' · '+names[row.position]+'</p>'+(row.sourceText?'<p>Lectura: '+escape(row.sourceText)+'</p>':'')+select('Titular','physicianId','<option value="">Sin identificar</option>'+Object.values(state.people).map(p=>'<option '+(p.id===row.physicianId?'selected ':'')+'value="'+escape(p.id)+'">'+escape(p.name)+'</option>').join('')),
         data=>api('imports/'+id+'/edit',{version:draft.version,key:k,physicianId:data.physicianId||null}));
     }
   }catch(error){message(error.message);}
@@ -518,7 +518,7 @@ root.addEventListener('submit',async event=>{
     if(form.id==='join') await setSession('join',{...data,token:location.hash.slice(8)});
     if(form.id==='register') await setSession('register',{...data,token:location.hash.slice(10)});
     if(form.id==='setup') await setSession('setup',{...data,token:location.hash.slice(7)});
-    if(form.id==='upload'){if(data.file.size>750000) throw new Error('El archivo supera el límite.');await api('imports',JSON.parse(await data.file.text()));await refresh({force:true});message('Borrador importado.');}
+    if(form.id==='upload'){if(data.file.size>750000) throw new Error('El archivo supera el límite.');await api('imports',linkReviewed(JSON.parse(await data.file.text()),Object.values(state.people)));await refresh({force:true});message('Borrador importado.');}
     if(form.id==='photo-import') await importPhoto(form,data);
     if(form.id==='invite'){invite=await api('invite',data);await refresh({force:true});}
     if(form.id.startsWith('profile-')){

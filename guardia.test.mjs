@@ -248,3 +248,18 @@ test('la plantilla mensual no asigna Incidencia a los refuerzos',()=>{
   assert.ok(rows.every(r=>!r.position.startsWith('REF_')&&r.sourceText==='Ejemplo'));
   assert.equal(monthlyResult(sheet,words.slice(2)),null);
 });
+
+import {cleanName,identify,linkReviewed} from './public/ocr.js';
+test('la transcripción revisada distingue cuentas ambiguas y conserva titulares explícitos',()=>{
+  const people=[{id:'uno',name:'María Luz Ejemplo'},{id:'dos',name:'Ana Prueba'}];
+  assert.equal(identify(cleanName('— EJEMPLO, M* LUZ |'),people),'uno');
+  assert.equal(identify('PRUEBA, ANI',people),null);
+  assert.equal(identify('PRUEBA, ANA',[...people,{name:'Prueba, Ana',id:'tres'}]),null);
+  const data={source:{kind:'integrated_ocr'},assignments:[
+    {sourceText:'Prueba, Ana',physicianId:null},{sourceText:'Prueba, Ana',physicianId:'uno'},
+    {sourceText:'ANA',physicianId:null}
+  ]};
+  assert.equal(linkReviewed(data,people).assignments[0].physicianId,null);
+  data.source.reviewedNames=true;
+  assert.deepEqual(linkReviewed(data,people).assignments.map(r=>r.physicianId),['dos','uno',null]);
+});

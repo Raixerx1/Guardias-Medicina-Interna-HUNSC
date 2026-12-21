@@ -1,5 +1,35 @@
 const normalize = value => value.normalize('NFD').replace(/\p{M}/gu,'')
   .toLowerCase().replace(/[^\p{L}\p{N}]/gu,'');
+export function cleanName(value) {
+  return value.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}.]+$/gu,'')
+    .replace(/\bM[“”"'*ºª’]+\s*(?=[A-ZÁÉÍÓÚÑ])/gu,'Mª ')
+    .replace(/\s+[|l]\s*$/u,'').replace(/\s+/g,' ').trim();
+}
+
+function nameKeys(text){
+  const variants=[text];
+  const parts=text.split(',').map(p=>p.trim());
+  if(parts.length===2&&parts.every(Boolean))variants.push(parts.reverse().join(' '));
+  return variants.map(v=>normalize(v.replace(/\bMª\s+/giu,'María ')));
+}
+export function identify(text,people){
+  const keys=nameKeys(text);
+  if(!keys[0])return null;
+  const matches=people.filter(p=>nameKeys(p.name).some(k=>keys.includes(k)));
+  return matches.length===1?matches[0].id:null;
+}
+
+export function linkReviewed(data,people){
+  if(data?.source?.kind==='integrated_ocr'&&data.source.reviewedNames===true&&Array.isArray(data.assignments)){
+    for(const row of data.assignments){
+      if(row&&row.physicianId==null&&typeof row.sourceText==='string'&&!row.sourceText.includes('Revisa la fecha')){
+        row.physicianId=identify(row.sourceText,people);
+      }
+    }
+  }
+  return data;
+}
+
 const iso = date => date.toISOString().slice(0,10);
 
 export function photoDates(from,to) {
@@ -34,10 +64,9 @@ export function readCells(words,{width,height,dates,columns,divisions,people}) {
         (parts[0]===year && parts[1]===month && parts[2]===day));
     return columns.flatMap((position,col)=>{
       if (position==='date') return [];
-      const text=read(cells[col]);
-      const matches=text ? people.filter(person=>normalize(person.name)===normalize(text)) : [];
+      const text=cleanName(read(cells[col]));
       const certain=cells[col].every(word=>word.confidence>=65);
-      return [{date,position,physicianId:dateOk&&certain&&matches.length===1?matches[0].id:null,
+      return [{date,position,physicianId:dateOk&&certain?identify(text,people):null,
         sourceCell:'Fila '+(row+1)+', columna '+(col+1),
         sourceText:dateOk?text:(text?text+' · ':'')+'Revisa la fecha de esta fila ('+(dateText||'sin leer')+').'}];
     });
@@ -281,14 +310,14 @@ export function monthlySheet(canvas){
       if(i<0&&!j)continue;
       const l=j?boundaries[j-1]:day+(weekday-day)*(i<9?.615:.53),r=j?boundaries[j]:weekday;
       const mid=(l+r)/2;
-      const center=y+slope*(mid-w*.1425);
+      const center=y+slope*(mid-w*.1425)-(j===4?h*.004*Math.sin(Math.PI*(i+.5)/n):0);
       const height=(y1-y0)*(1-.05*(mid/w-.14)/.46);
       const scale=j?(cells[j+1]-cells[j]-24)/(r-l):2;
       ctx.save();
       ctx.translate((cells[j]+cells[j+1])/2,(i+1.5)*88);
       ctx.scale(scale,Math.min(scale,65/height));
       ctx.rotate(-Math.atan(slope));
-      const inset=j?(j===1?6:4):2;
+      const inset=j?(j===1?5:j===4?4:3):2;
       ctx.beginPath();ctx.rect(-(r-l)/2+inset,-height*.386,r-l-2*inset,height*.772);ctx.clip();
       ctx.drawImage(canvas,-mid,-center);
       ctx.restore();
@@ -324,6 +353,11 @@ export async function scanMonthly(sheet,worker){
     return (data.blocks??[]).flatMap(b=>b.paragraphs.flatMap(p=>p.lines.flatMap(l=>l.words)));
   };
   const words=await recognize(sheet.strip);
+  const names=await readNameLines(sheet,worker,words);
+  if(names.length){
+    const original=words.filter(w=>cy(w)<88||cx(w)<180);
+    words.splice(0,words.length,...original,...names);
+  }
   const numbers=document.createElement('canvas');
   numbers.width=142;numbers.height=sheet.strip.height;
   numbers.getContext('2d').drawImage(sheet.strip,-15,0);
@@ -338,4 +372,26 @@ export async function scanMonthly(sheet,worker){
     }
     return monthlyResult(sheet,byRow);
   }finally{await worker.setParameters({tessedit_char_whitelist:''});}
+}
+
+async function readNameLines(sheet,worker,words) {
+  const line=document.createElement('canvas'),ctx=line.getContext('2d',{willReadFrequently:true});
+  line.width=555;line.height=88;
+  const names=[];
+  await worker.setParameters({tessedit_pageseg_mode:'7'});
+  try {
+    for(let i=1;i<=sheet.n;i++)for(let j=1;j<=4;j++){
+      const left=sheet.cells[j],top=i*88;
+      const base=words.filter(w=>cy(w)>=top&&cy(w)<top+88&&cx(w)>=left&&cx(w)<left+555);
+      if(base.length&&base.every(w=>w.confidence>=75)){
+        names.push(...base);continue;
+      }
+      ctx.drawImage(sheet.strip,left,top,555,88,0,0,555,88);
+      const {data}=await worker.recognize(line);
+      const text=cleanName(data.text.trim());
+      if(!text||base.length&&data.confidence<Math.min(...base.map(w=>w.confidence)))names.push(...base);
+      else names.push({text,confidence:data.confidence,bbox:{x0:left,x1:left+555,y0:top,y1:top+88}});
+    }
+  } finally {await worker.setParameters({tessedit_pageseg_mode:'6'});}
+  return names;
 }
